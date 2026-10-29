@@ -24,10 +24,14 @@
 #include <QGroupBox>
 #include <QSettings>
 #include <QTimer>
-#include <QDesktopServices>
 #include <QDialogButtonBox>
 #include <QProcess>
-#include <QUrl>
+#include <QScreen>
+#include <QWindowStateChangeEvent>
+#include <QCursor>
+#ifdef Q_OS_WIN
+#include <windows.h>
+#endif
 
 MainWindow::MainWindow(QWidget *parent)
     : QMainWindow(parent)
@@ -37,6 +41,7 @@ MainWindow::MainWindow(QWidget *parent)
     
     // Set default window size based on the user's manual adjustment (reduced width)
     resize(820, 768);
+    setMinimumWidth(0);
     
     // Setup Updater first so it can be connected in menus
     m_updater = new Updater(this);
@@ -228,6 +233,40 @@ void MainWindow::closeEvent(QCloseEvent *event)
             qApp->quit();
         } else {
             event->ignore();
+        }
+    }
+}
+
+void MainWindow::changeEvent(QEvent *event)
+{
+    QMainWindow::changeEvent(event);
+    if (event->type() == QEvent::WindowStateChange) {
+        auto* stateEvent = static_cast<QWindowStateChangeEvent*>(event);
+        bool wasMaximized = stateEvent->oldState() & (Qt::WindowMaximized | Qt::WindowFullScreen);
+        bool nowMaximized = isMaximized() || isFullScreen();
+
+        if (wasMaximized && !nowMaximized) {
+            int restoreWidth = m_pendingRestoreWidth;
+            m_pendingRestoreWidth = 0;
+            QTimer::singleShot(0, this, [this, restoreWidth]() {
+                if (!isMaximized() && !isFullScreen() && restoreWidth > 0 && qAbs(width() - restoreWidth) > 4) {
+                    int targetHeight = height();
+                    int cursorX = QCursor::pos().x();
+                    if (cursorX >= geometry().left() && cursorX <= geometry().right() && width() > 0) {
+                        double ratio = double(cursorX - x()) / double(width());
+                        int newX = cursorX - qRound(ratio * restoreWidth);
+                        move(newX, y());
+                    }
+                    setMinimumWidth(restoreWidth);
+                    setMaximumWidth(restoreWidth);
+                    resize(restoreWidth, targetHeight);
+                    setMinimumWidth(0);
+                    setMaximumWidth(QWIDGETSIZE_MAX);
+                }
+                rebalanceSplitter();
+            });
+        } else if (!wasMaximized && nowMaximized) {
+            QTimer::singleShot(0, this, &MainWindow::rebalanceSplitter);
         }
     }
 }
@@ -527,17 +566,38 @@ void MainWindow::updateWindowTitle()
     }
 }
 
+void MainWindow::rebalanceSplitter()
+{
+    if (!m_laneSplitter) return;
+    QList<int> sizes = m_laneSplitter->sizes();
+    int rightWidth = (sizes.size() >= 3 && sizes[2] > 0) ? sizes[2] : 200;
+    int maxRightWidth = qMin(260, qMax(120, m_laneSplitter->width() / 3));
+    rightWidth = qBound(120, rightWidth, maxRightWidth);
+
+    if (m_dualMode) {
+        int remaining = m_laneSplitter->width() - rightWidth - 2 * m_laneSplitter->handleWidth();
+        if (remaining < 0) remaining = 0;
+        m_laneSplitter->setSizes({remaining / 2, remaining - remaining / 2, rightWidth});
+    } else {
+        int remaining = m_laneSplitter->width() - rightWidth - m_laneSplitter->handleWidth();
+        if (remaining < 0) remaining = 0;
+        m_laneSplitter->setSizes({remaining, 0, rightWidth});
+    }
+}
+
 void MainWindow::onDualModeToggled(bool checked)
 {
-    // Capture Lane A's current width BEFORE anything changes - it's our estimate of how much
-    // extra room Lane B needs (same widget types, so a similar width looks right). Reading this
-    // after Lane B becomes visible would be too late: the splitter will have already squeezed
-    // Lane A down to share the still-unchanged window width.
-    int laneAWidth = (m_laneSplitter && m_laneSplitter->widget(0)) ? m_laneSplitter->widget(0)->width() : width() / 2;
-
     if (checked) {
-        // Remember the width to restore when Dual Mode is turned back off.
-        m_singleModeWidth = width();
+        // Remember the single-mode width to restore when Dual Mode is turned back off.
+        // If currently maximized/fullscreen, never mistake the full monitor width for the
+        // single-mode window width; use any pending restore width or normalGeometry() instead.
+        if (!isMaximized() && !isFullScreen()) {
+            m_singleModeWidth = width();
+        } else if (m_pendingRestoreWidth > 0) {
+            m_singleModeWidth = m_pendingRestoreWidth;
+        } else if (normalGeometry().width() > 0) {
+            m_singleModeWidth = normalGeometry().width();
+        }
     }
 
     m_dualMode = checked;
@@ -545,17 +605,45 @@ void MainWindow::onDualModeToggled(bool checked)
 
     // Deferred: at startup (restoring a saved Dual Mode state) the window hasn't been laid out
     // yet, so widths read here would still be 0.
-    QTimer::singleShot(0, this, [this, checked, laneAWidth]() {
+    QTimer::singleShot(0, this, [this, checked]() {
         if (!m_laneSplitter) return;
 
-        // Qt does not reliably auto-grow/auto-shrink an already-shown, already-resized window
-        // when a child's visibility changes, so the width is set explicitly and deterministically
-        // in both directions instead of relying on it. Plain resize() can also silently get
-        // clamped by a stale cached minimum/maximum size, so min==max==target is pinned to force
-        // the OS window to exactly that width, then the pin is released so the window stays
-        // freely resizable afterward.
-        int targetWidth = checked ? (m_singleModeWidth + laneAWidth + m_laneSplitter->handleWidth())
-                                   : m_singleModeWidth;
+        QList<int> sizes = m_laneSplitter->sizes();
+        int rightWidth = (sizes.size() >= 3 && sizes[2] > 0) ? sizes[2] : 200;
+        int singleLaneAWidth = qMax(250, m_singleModeWidth - rightWidth - m_laneSplitter->handleWidth());
+
+        int targetWidth = checked ? (m_singleModeWidth + singleLaneAWidth + m_laneSplitter->handleWidth())
+                                  : m_singleModeWidth;
+        if (QScreen* scr = screen()) {
+            targetWidth = qMin(targetWidth, scr->availableGeometry().width());
+        }
+
+        if (isMaximized() || isFullScreen()) {
+            // Approach 1: While maximized/fullscreen, keep the window maximized and only
+            // update its saved restore (normal) width so dragging the title bar down or
+            // clicking Restore later returns cleanly to the expected normal size.
+            m_pendingRestoreWidth = targetWidth;
+#ifdef Q_OS_WIN
+            if (HWND hwnd = reinterpret_cast<HWND>(winId())) {
+                WINDOWPLACEMENT wp{};
+                wp.length = sizeof(WINDOWPLACEMENT);
+                if (GetWindowPlacement(hwnd, &wp) && wp.showCmd == SW_SHOWMAXIMIZED) {
+                    qreal dpr = devicePixelRatioF();
+                    RECT clientRect = { 0, 0, qRound(targetWidth * dpr), 100 };
+                    DWORD style = static_cast<DWORD>(GetWindowLongPtr(hwnd, GWL_STYLE));
+                    DWORD exStyle = static_cast<DWORD>(GetWindowLongPtr(hwnd, GWL_EXSTYLE));
+                    AdjustWindowRectEx(&clientRect, style, FALSE, exStyle);
+                    int physFrameWidth = clientRect.right - clientRect.left;
+                    wp.rcNormalPosition.right = wp.rcNormalPosition.left + physFrameWidth;
+                    SetWindowPlacement(hwnd, &wp);
+                }
+            }
+#endif
+            rebalanceSplitter();
+            return;
+        }
+
+        m_pendingRestoreWidth = 0;
         int targetHeight = height();
         setMinimumWidth(targetWidth);
         setMaximumWidth(targetWidth);
@@ -563,13 +651,7 @@ void MainWindow::onDualModeToggled(bool checked)
         setMinimumWidth(0);
         setMaximumWidth(QWIDGETSIZE_MAX);
 
-        if (checked) {
-            QList<int> sizes = m_laneSplitter->sizes();
-            int rightWidth = sizes.size() >= 3 ? sizes[2] : 200;
-            int remaining = m_laneSplitter->width() - rightWidth - 2 * m_laneSplitter->handleWidth();
-            if (remaining < 0) remaining = 0;
-            m_laneSplitter->setSizes({remaining / 2, remaining - remaining / 2, rightWidth});
-        }
+        rebalanceSplitter();
     });
 
     m_lblTxBytesB->setVisible(checked);
@@ -723,4 +805,3 @@ void MainWindow::onFileTransferError(const QString& error)
     if (!s) s = activeSession();
     s->terminalWidget()->appendData("ERR:", QByteArray("File Transfer Failed."));
 }
-

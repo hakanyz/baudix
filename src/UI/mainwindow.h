@@ -49,6 +49,7 @@ public:
 
 protected:
     void closeEvent(QCloseEvent *event) override;
+    void changeEvent(QEvent *event) override;
 
 private slots:
     void onExportTerminal();
@@ -66,6 +67,7 @@ private:
     PortSession* activeSession() const;
     void updateWindowTitle();
     void onDualModeToggled(bool checked);
+    void rebalanceSplitter();
 
     Updater* m_updater;
     bool m_isUpdating = false;
@@ -79,6 +81,7 @@ private:
     int m_activeSession = 0; // 0 = A, 1 = B
     bool m_dualMode = false;
     int m_singleModeWidth = 820; // window width to restore when leaving Dual Mode
+    int m_pendingRestoreWidth = 0; // normal-state width to apply when un-maximizing
 
     QToolButton* m_dualModeBtn;
     QPushButton* m_btnLaneA;
