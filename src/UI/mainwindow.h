@@ -31,6 +31,7 @@
 #include "SendWidget.h"
 #include "LoggingWidget.h"
 #include "MacroWidget.h"
+#include "AutoActionWidget.h"
 #include "PortSession.h"
 #include "../Communication/SerialPortController.h"
 #include "../Core/Updater.h"
@@ -94,6 +95,7 @@ private:
 
     // Tools Dock (shared, target selectable in Dual Mode)
     MacroWidget* m_macroWidget;
+    AutoActionWidget* m_autoActionWidget;
 
     // Tray and Updater UI
     QSystemTrayIcon* m_trayIcon;

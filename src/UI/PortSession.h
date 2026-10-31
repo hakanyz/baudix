@@ -33,6 +33,8 @@ public:
     void refreshPorts();
     // Formats text via this session's SendWidget and writes it to this session's port.
     void performSend(const QString& text);
+    // Writes pre-formatted raw bytes directly to this session's port (used by Auto Action).
+    void sendRawData(const QByteArray& data);
 
     void loadSettings(QSettings& settings);
     void saveSettings(QSettings& settings);
@@ -40,6 +42,8 @@ public:
 signals:
     // A fully formatted line ready to be appended to the (shared) log file.
     void logLine(const QString& prefix, const QString& formattedData);
+    // Emitted after an RX chunk has been appended to the terminal and logged.
+    void rxDataReceived(const QByteArray& rawData, const QString& formattedData);
     void countersUpdated(quint64 tx, quint64 rx, quint64 err);
     void stateChanged(bool isOpen, const QString& errorMsg);
     void fileTransferProgress(qint64 bytesSent, qint64 bytesTotal);

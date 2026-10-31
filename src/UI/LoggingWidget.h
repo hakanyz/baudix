@@ -18,6 +18,10 @@ public:
     // Appends a formatted line to the log file (if logging is active)
     void appendLog(const QString& prefix, const QString& formattedData);
 
+    void startLogging();
+    void stopLogging();
+    bool isLogging() const;
+
 signals:
     void exportTerminalRequested();
     void sendFileRequested();

@@ -171,6 +171,9 @@ MainWindow::MainWindow(QWidget *parent)
     if (m_macroWidget) {
         m_macroWidget->loadSettings(settings);
     }
+    if (m_autoActionWidget) {
+        m_autoActionWidget->loadSettings(settings);
+    }
     if (m_sessionA) {
         m_sessionA->loadSettings(settings);
     }
@@ -191,6 +194,9 @@ void MainWindow::closeEvent(QCloseEvent *event)
     QSettings settings("hakanyz", "Baudix");
     if (m_macroWidget) {
         m_macroWidget->saveSettings(settings);
+    }
+    if (m_autoActionWidget) {
+        m_autoActionWidget->saveSettings(settings);
     }
     if (m_sessionA) {
         m_sessionA->saveSettings(settings);
@@ -352,7 +358,7 @@ void MainWindow::setupCentralWidget()
     m_laneBContainer = buildLane("B", m_sessionB, nullptr);
     m_laneBContainer->setVisible(false);
 
-    // Right panel (Macros & Logging) - shared between Port A and Port B
+    // Right panel (Macros / Auto Action tabs & Logging) - shared between Port A and Port B
     QWidget* rightPanel = new QWidget();
     QVBoxLayout* rightLayout = new QVBoxLayout(rightPanel);
     rightLayout->setContentsMargins(0, 0, 0, 0);
@@ -360,7 +366,45 @@ void MainWindow::setupCentralWidget()
 
     m_macroWidget = new MacroWidget();
     connect(m_macroWidget, &MacroWidget::macroSendRequested, this, &MainWindow::onMacroSendRequested);
-    rightLayout->addWidget(m_macroWidget, 1);
+
+    m_autoActionWidget = new AutoActionWidget();
+    connect(m_autoActionWidget, &AutoActionWidget::sendRawPayloadRequested, this, [this](const QByteArray& payload, const QString& targetPort){
+        if (!m_dualMode || targetPort == "A") {
+            if (m_sessionA) m_sessionA->sendRawData(payload);
+        } else if (targetPort == "B") {
+            if (m_sessionB) m_sessionB->sendRawData(payload);
+        } else if (targetPort == "Both") {
+            if (m_sessionA) m_sessionA->sendRawData(payload);
+            if (m_sessionB) m_sessionB->sendRawData(payload);
+        }
+    });
+    connect(m_autoActionWidget, &AutoActionWidget::startLoggingRequested, this, [this](){
+        if (m_loggingWidget) m_loggingWidget->startLogging();
+    });
+    connect(m_autoActionWidget, &AutoActionWidget::stopLoggingRequested, this, [this](){
+        if (m_loggingWidget) m_loggingWidget->stopLogging();
+    });
+    connect(m_autoActionWidget, &AutoActionWidget::clearTerminalRequested, this, [this](const QString& targetPort){
+        if (!m_dualMode || targetPort == "A") {
+            if (m_sessionA) m_sessionA->terminalWidget()->clearTerminal();
+        } else if (targetPort == "B") {
+            if (m_sessionB) m_sessionB->terminalWidget()->clearTerminal();
+        } else if (targetPort == "Both") {
+            if (m_sessionA) m_sessionA->terminalWidget()->clearTerminal();
+            if (m_sessionB) m_sessionB->terminalWidget()->clearTerminal();
+        }
+    });
+
+    QTabWidget* toolsTabs = new QTabWidget();
+    toolsTabs->setStyleSheet(
+        "QTabWidget::pane { border: 1px solid #181a1f; border-radius: 4px; background-color: #282c34; }"
+        "QTabBar::tab { background-color: #21252b; border: 1px solid #181a1f; border-bottom: none; border-top-left-radius: 4px; border-top-right-radius: 4px; padding: 5px 10px; color: #8a919e; font-weight: bold; font-size: 11px; }"
+        "QTabBar::tab:selected { background-color: #282c34; color: #61afef; }"
+        "QTabBar::tab:hover:!selected { color: #abb2bf; }"
+    );
+    toolsTabs->addTab(m_macroWidget, "Macros");
+    toolsTabs->addTab(m_autoActionWidget, "Auto Action");
+    rightLayout->addWidget(toolsTabs, 1);
 
     m_loggingWidget = new LoggingWidget();
     connect(m_loggingWidget, &LoggingWidget::exportTerminalRequested, this, &MainWindow::onExportTerminal);
@@ -531,6 +575,17 @@ void MainWindow::wireSession(PortSession* session, int index)
         m_loggingWidget->appendLog(taggedPrefix, formattedData);
     });
 
+    connect(session, &PortSession::rxDataReceived, this, [this, session](const QByteArray& rawData, const QString& formattedData){
+        if (!m_autoActionWidget) return;
+        bool wasLogging = m_loggingWidget && m_loggingWidget->isLogging();
+        m_autoActionWidget->processIncomingData(rawData, session->label());
+        // If an Auto Action rule just started logging on this RX frame, record the triggering frame too
+        if (!wasLogging && m_loggingWidget && m_loggingWidget->isLogging()) {
+            QString taggedPrefix = m_dualMode ? QString("[%1] < RX:").arg(session->label()) : "< RX:";
+            m_loggingWidget->appendLog(taggedPrefix, formattedData);
+        }
+    });
+
     if (index == 0) {
         connect(session, &PortSession::countersUpdated, this, &MainWindow::updateCountersA);
     } else {
@@ -659,6 +714,9 @@ void MainWindow::onDualModeToggled(bool checked)
     m_lblErrBytesB->setVisible(checked && m_sessionB->controller()->errorCount() > 0);
     if (m_macroWidget) {
         m_macroWidget->setDualModeVisible(checked);
+    }
+    if (m_autoActionWidget) {
+        m_autoActionWidget->setDualModeVisible(checked);
     }
     if (!checked) {
         setActiveSession(0);

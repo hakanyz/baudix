@@ -4,6 +4,7 @@
 #include <QWidget>
 #include <QListWidget>
 #include <QLineEdit>
+#include <QPushButton>
 #include <QSettings>
 #include <QComboBox>
 
@@ -13,8 +14,7 @@ class MacroWidget : public QWidget
 
 public:
     explicit MacroWidget(QWidget *parent = nullptr);
-    ~MacroWidget() = default;
-
+    ~MacroWidget() override;
 
     void loadSettings(QSettings& settings);
     void saveSettings(QSettings& settings);
@@ -26,15 +26,22 @@ public:
     // Returns "Auto", "A", "B" or "Both".
     QString targetSelection() const;
 
+protected:
+    bool eventFilter(QObject* watched, QEvent* event) override;
+
 signals:
     void macroSendRequested(const QString& text);
 
 private:
-    QListWidget* m_macrosList;
-    QWidget* m_targetRow;
-    QComboBox* m_targetCombo;
+    QListWidget* m_macrosList = nullptr;
+    QPushButton* m_btnAdd = nullptr;
+    QPushButton* m_btnRemove = nullptr;
+    QPushButton* m_btnSend = nullptr;
+    QWidget* m_targetRow = nullptr;
+    QComboBox* m_targetCombo = nullptr;
 
     void setupUI();
+    void clearListSelection();
 };
 
 #endif // MACROWIDGET_H

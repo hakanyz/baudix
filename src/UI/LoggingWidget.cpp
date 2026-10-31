@@ -38,7 +38,9 @@ void LoggingWidget::setupUI()
     fileLayout->setSpacing(4);
     fileLayout->setContentsMargins(0,0,0,0);
     
-    m_logFilename = new QLineEdit("baudix_log");
+    m_logFilename = new QLineEdit();
+    m_logFilename->setPlaceholderText("baudix_log_YYYYMMDD_HHMMSS");
+    m_logFilename->setToolTip("Leave empty to auto-generate 'baudix_log_YYYYMMDD_HHMMSS.txt', or type a custom filename");
     m_logFilename->setMinimumWidth(80); // Ensure it doesn't get completely squished
     fileLayout->addWidget(m_logFilename);
 
@@ -88,7 +90,11 @@ void LoggingWidget::onSendFileClicked()
 
 void LoggingWidget::onBrowseClicked()
 {
-    QString filename = QFileDialog::getSaveFileName(this, "Save Log File", m_logFilename->text(), "Text Files (*.txt)");
+    QString suggested = m_logFilename->text().trimmed();
+    if (suggested.isEmpty()) {
+        suggested = QString("baudix_log_%1.txt").arg(QDateTime::currentDateTime().toString("yyyyMMdd_HHmmss"));
+    }
+    QString filename = QFileDialog::getSaveFileName(this, "Save Log File", suggested, "Text Files (*.txt)");
     if (!filename.isEmpty()) {
         m_logFilename->setText(filename);
     }
@@ -97,8 +103,10 @@ void LoggingWidget::onBrowseClicked()
 void LoggingWidget::onToggleLogging(bool checked)
 {
     if (checked) {
-        QString filename = m_logFilename->text();
-        if (filename.isEmpty()) filename = "baudix_log";
+        QString filename = m_logFilename->text().trimmed();
+        if (filename.isEmpty()) {
+            filename = QString("baudix_log_%1").arg(QDateTime::currentDateTime().toString("yyyyMMdd_HHmmss"));
+        }
         if (!filename.endsWith(".txt", Qt::CaseInsensitive)) filename += ".txt";
         
         m_logFile = new QFile(filename);
@@ -107,6 +115,7 @@ void LoggingWidget::onToggleLogging(bool checked)
             
             // Touch up: Change text and switch to "Stop/Destructive" red outline style
             m_btnLog->setText("⏹ Stop");
+            m_btnLog->setToolTip(QString("Recording to: %1").arg(filename));
             m_btnLog->setObjectName("disconnectBtn");
             m_btnLog->style()->unpolish(m_btnLog);
             m_btnLog->style()->polish(m_btnLog);
@@ -132,12 +141,32 @@ void LoggingWidget::onToggleLogging(bool checked)
         }
         
         m_btnLog->setText("⏺ Record");
+        m_btnLog->setToolTip("");
         m_btnLog->setObjectName("connectBtn");
         m_btnLog->style()->unpolish(m_btnLog);
         m_btnLog->style()->polish(m_btnLog);
         
         m_logFilename->setEnabled(true);
     }
+}
+
+void LoggingWidget::startLogging()
+{
+    if (m_btnLog && !m_btnLog->isChecked()) {
+        m_btnLog->setChecked(true);
+    }
+}
+
+void LoggingWidget::stopLogging()
+{
+    if (m_btnLog && m_btnLog->isChecked()) {
+        m_btnLog->setChecked(false);
+    }
+}
+
+bool LoggingWidget::isLogging() const
+{
+    return m_btnLog && m_btnLog->isChecked();
 }
 
 void LoggingWidget::appendLog(const QString& prefix, const QString& formattedData)

@@ -5,23 +5,26 @@
 #include <QPushButton>
 #include <QMenu>
 #include <QAbstractItemView>
+#include <QApplication>
+#include <QMouseEvent>
 
 MacroWidget::MacroWidget(QWidget *parent)
     : QWidget(parent)
 {
     setupUI();
+    qApp->installEventFilter(this);
+}
+
+MacroWidget::~MacroWidget()
+{
+    qApp->removeEventFilter(this);
 }
 
 void MacroWidget::setupUI()
 {
     QVBoxLayout *toolsLayout = new QVBoxLayout(this);
-    toolsLayout->setSpacing(8);
-    toolsLayout->setContentsMargins(8, 8, 8, 8);
-
-    // --- Macros ---
-    QLabel* macroTitle = new QLabel("Macros");
-    macroTitle->setStyleSheet("color: #abb2bf; font-weight: bold;");
-    toolsLayout->addWidget(macroTitle);
+    toolsLayout->setSpacing(6);
+    toolsLayout->setContentsMargins(6, 6, 6, 6);
 
     // Target selector, only shown when Dual Mode is active (two ports connected).
     m_targetRow = new QWidget();
@@ -52,6 +55,10 @@ void MacroWidget::setupUI()
     });
     
     connect(m_macrosList, &QListWidget::customContextMenuRequested, [this](const QPoint& pos){
+        QListWidgetItem* clickedItem = m_macrosList->itemAt(pos);
+        if (!clickedItem) {
+            clearListSelection();
+        }
         QListWidgetItem* sel = m_macrosList->currentItem();
         QMenu menu(this);
         QAction* actAdd    = menu.addAction("Add");
@@ -62,6 +69,7 @@ void MacroWidget::setupUI()
             QListWidgetItem* newItem = new QListWidgetItem("");
             newItem->setFlags(newItem->flags() | Qt::ItemIsEditable);
             m_macrosList->addItem(newItem);
+            m_macrosList->setCurrentItem(newItem);
             m_macrosList->editItem(newItem);
         } else if (actEdit && chosen == actEdit) {
             m_macrosList->editItem(sel);
@@ -75,38 +83,71 @@ void MacroWidget::setupUI()
     QHBoxLayout* macroOps = new QHBoxLayout();
     macroOps->setSpacing(4);
     
-    QPushButton* btnAddMacro = new QPushButton("+ Add");
-    btnAddMacro->setObjectName("smallBtn");
-    connect(btnAddMacro, &QPushButton::clicked, [this](){
+    m_btnAdd = new QPushButton("+ Add");
+    m_btnAdd->setObjectName("smallBtn");
+    m_btnAdd->setFocusPolicy(Qt::NoFocus);
+    connect(m_btnAdd, &QPushButton::clicked, [this](){
         QListWidgetItem* newItem = new QListWidgetItem("");
         newItem->setFlags(newItem->flags() | Qt::ItemIsEditable);
         m_macrosList->addItem(newItem);
         m_macrosList->scrollToItem(newItem);
+        m_macrosList->setCurrentItem(newItem);
         m_macrosList->editItem(newItem);
     });
-    macroOps->addWidget(btnAddMacro);
+    macroOps->addWidget(m_btnAdd);
     
-    QPushButton* btnRemoveMacro = new QPushButton("- Remove");
-    btnRemoveMacro->setObjectName("smallBtn");
-    connect(btnRemoveMacro, &QPushButton::clicked, [this](){
+    m_btnRemove = new QPushButton("- Remove");
+    m_btnRemove->setObjectName("smallBtn");
+    m_btnRemove->setFocusPolicy(Qt::NoFocus);
+    connect(m_btnRemove, &QPushButton::clicked, [this](){
         QListWidgetItem* sel = m_macrosList->currentItem();
         if (sel) delete sel;
     });
-    macroOps->addWidget(btnRemoveMacro);
+    macroOps->addWidget(m_btnRemove);
     
     toolsLayout->addLayout(macroOps);
 
     // Send Selected button
-    QPushButton* macroSendBtn = new QPushButton("Send Selected");
-    macroSendBtn->setObjectName("sendButton"); // Style like the main send button
-    connect(macroSendBtn, &QPushButton::clicked, [this](){
+    m_btnSend = new QPushButton("Send Selected");
+    m_btnSend->setObjectName("sendButton"); // Style like the main send button
+    m_btnSend->setFocusPolicy(Qt::NoFocus);
+    connect(m_btnSend, &QPushButton::clicked, [this](){
         QListWidgetItem* sel = m_macrosList->currentItem();
         if (sel && !sel->text().isEmpty()) emit macroSendRequested(sel->text());
     });
-    toolsLayout->addWidget(macroSendBtn);
+    toolsLayout->addWidget(m_btnSend);
+}
 
-    toolsLayout->addSpacing(8);
-    toolsLayout->addStretch();
+void MacroWidget::clearListSelection()
+{
+    if (!m_macrosList) return;
+    m_macrosList->clearSelection();
+    m_macrosList->setCurrentItem(nullptr);
+}
+
+bool MacroWidget::eventFilter(QObject* watched, QEvent* event)
+{
+    if (event->type() == QEvent::MouseButtonPress && m_macrosList && m_macrosList->currentItem()) {
+        QWidget* clickedWidget = qobject_cast<QWidget*>(watched);
+        if (clickedWidget) {
+            if (qobject_cast<QMenu*>(clickedWidget) || qobject_cast<QMenu*>(clickedWidget->window())) {
+                return QWidget::eventFilter(watched, event);
+            }
+            if (clickedWidget == m_btnAdd || clickedWidget == m_btnRemove || clickedWidget == m_btnSend) {
+                return QWidget::eventFilter(watched, event);
+            }
+
+            if (clickedWidget == m_macrosList->viewport()) {
+                auto* me = static_cast<QMouseEvent*>(event);
+                if (!m_macrosList->indexAt(me->pos()).isValid()) {
+                    clearListSelection();
+                }
+            } else if (!m_macrosList->isAncestorOf(clickedWidget) && clickedWidget != m_macrosList) {
+                clearListSelection();
+            }
+        }
+    }
+    return QWidget::eventFilter(watched, event);
 }
 
 void MacroWidget::setDualModeVisible(bool visible)

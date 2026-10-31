@@ -39,6 +39,12 @@ void PortSession::performSend(const QString& text)
     onSendDataRequested(m_sendWidget->formatData(text));
 }
 
+void PortSession::sendRawData(const QByteArray& data)
+{
+    if (!m_controller->isOpen() || data.isEmpty()) return;
+    m_controller->writeData(data);
+}
+
 void PortSession::loadSettings(QSettings& settings)
 {
     m_connectionWidget->loadSettings();
@@ -99,6 +105,7 @@ void PortSession::onControllerDataReceived(const QByteArray& data)
 {
     QString formattedStr = m_terminalWidget->appendData("< RX:", data);
     emit logLine("< RX:", formattedStr);
+    emit rxDataReceived(data, formattedStr);
 }
 
 void PortSession::onControllerDataSent(const QByteArray& data)
