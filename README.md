@@ -17,11 +17,13 @@ Baudix is a modern Serial Port Terminal built with C++17 and Qt 6. It was develo
 ## Key Features
 
 - **High-Performance IO:** Asynchronous serial port handling designed to process continuous data streams without freezing the user interface.
+- **Dual Port Mode:** Connect and monitor two independent serial ports side by side within a single window.
+- **Auto Action (Trigger & Response):** Automatically respond to incoming ASCII/HEX patterns (with configurable delay and line-endings) or trigger system actions such as starting/stopping log recording and clearing the terminal.
+- **Macro System & Payloads:** Store and dispatch frequently used payloads (e.g., Bootloader triggers, firmware version requests) with a single click.
+- **Logging & Snapshots:** Real-time stream recording with automatic timestamped log files, session pausing, and instant terminal exports for post-analysis debugging.
+- **Hex/ASCII Parsing:** Real-time data conversion, packet detail inspection, and custom RX/TX badges to visually distinguish incoming and outgoing streams.
 - **Dark Theme Ergonomics:** A custom UI built with Qt Stylesheets (QSS) for a comfortable dark mode experience during long debugging sessions.
 - **In-App Updater:** An automated update system that queries GitHub Releases and performs silent background installations.
-- **Macro System & Payloads:** Store and dispatch frequently used payloads (e.g., Bootloader triggers, firmware version requests) with a single click.
-- **Logging & Snapshots:** Real-time stream recording, session pausing, and instant terminal snapshots for post-analysis debugging.
-- **Hex/ASCII Parsing:** Real-time data conversion and custom RX/TX color highlighting to visually distinguish incoming and outgoing streams.
 - **System Tray Integration:** Run the application silently in the background without cluttering the taskbar.
 
 ## Screenshots
