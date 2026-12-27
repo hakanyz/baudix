@@ -14,6 +14,8 @@ public:
     explicit Updater(QObject *parent = nullptr);
     void checkForUpdates(bool silent = false);
     void downloadUpdate(const QString& downloadUrl);
+    // Stops a running download and deletes the partial file. No signals are emitted for it.
+    void cancelDownload();
 
 signals:
     void updateAvailable(const QString& version, const QString& url, bool isSilent);
@@ -21,9 +23,10 @@ signals:
     void errorOccurred(const QString& errorMsg);
     void downloadProgress(qint64 bytesReceived, qint64 bytesTotal);
     void downloadFinished(const QString& filePath);
+    void downloadFailed(const QString& errorMsg);
 
 private slots:
-    void onReplyFinished(QNetworkReply *reply);
+    void onCheckFinished(QNetworkReply *reply);
     void onDownloadProgress(qint64 bytesReceived, qint64 bytesTotal);
     void onDownloadFinished();
 

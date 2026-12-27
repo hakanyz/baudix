@@ -67,6 +67,8 @@ private:
     void setActiveSession(int index);
     PortSession* activeSession() const;
     void updateWindowTitle();
+    void saveSettings();
+    void closeDownloadDialog();
     void onDualModeToggled(bool checked);
     void rebalanceSplitter();
 
@@ -100,7 +102,7 @@ private:
     // Tray and Updater UI
     QSystemTrayIcon* m_trayIcon;
     QMenu* m_trayMenu;
-    QProgressDialog* m_downloadProgressDialog;
+    QProgressDialog* m_downloadProgressDialog = nullptr;
 
     // Status Bar & File Transfer UI
     class QLabel* m_lblTxBytes;

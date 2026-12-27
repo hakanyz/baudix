@@ -25,6 +25,7 @@ public:
 
     QByteArray formatData(const QString& text) const;
     void setInputText(const QString& text);
+    void stopPeriodicSend();
 
     void loadSettings(QSettings& settings);
     void saveSettings(QSettings& settings);

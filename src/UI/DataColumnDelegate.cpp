@@ -1,6 +1,7 @@
 #include "DataColumnDelegate.h"
 #include <QPainter>
 #include <QApplication>
+#include <QRegularExpression>
 
 DataColumnDelegate::DataColumnDelegate(QObject *parent)
     : QStyledItemDelegate(parent)
@@ -40,49 +41,32 @@ void DataColumnDelegate::paint(QPainter *painter, const QStyleOptionViewItem &op
         normalColor = opt.palette.highlightedText().color();
     }
     QColor tagColor = QColor("#5c6370"); // Muted grey for control tags
+    QColor rawByteColor = QColor("#d19a66"); // Orange for bytes that are not readable text
     if (opt.state & QStyle::State_Selected) {
         tagColor = normalColor; // Keep same color if selected so it's readable
+        rawByteColor = normalColor;
     }
     
     painter->setFont(opt.font);
     
-    // Simple fast tokenizer for rendering
-    int currentPos = 0;
-    while (currentPos < elidedText.length()) {
-        int nextCR = elidedText.indexOf("<CR>", currentPos);
-        int nextLF = elidedText.indexOf("<LF>", currentPos);
-        int nextTAB = elidedText.indexOf("<TAB>", currentPos);
-        
-        int nextTag = -1;
-        QString tagStr = "";
-        
-        if (nextCR != -1 && (nextTag == -1 || nextCR < nextTag)) { nextTag = nextCR; tagStr = "<CR>"; }
-        if (nextLF != -1 && (nextTag == -1 || nextLF < nextTag)) { nextTag = nextLF; tagStr = "<LF>"; }
-        if (nextTAB != -1 && (nextTag == -1 || nextTAB < nextTag)) { nextTag = nextTAB; tagStr = "<TAB>"; }
-        
-        if (nextTag == -1) {
-            // Draw remaining normal text
-            QString sub = elidedText.mid(currentPos);
-            painter->setPen(normalColor);
-            painter->drawText(x, y, sub);
-            break;
-        } else {
-            // Draw normal text before tag
-            if (nextTag > currentPos) {
-                QString sub = elidedText.mid(currentPos, nextTag - currentPos);
-                painter->setPen(normalColor);
-                painter->drawText(x, y, sub);
-                x += fm.horizontalAdvance(sub);
-            }
-            
-            // Draw tag in muted color
-            painter->setPen(tagColor);
-            painter->drawText(x, y, tagStr);
-            x += fm.horizontalAdvance(tagStr);
-            
-            currentPos = nextTag + tagStr.length();
-        }
+    auto drawPart = [&](const QString& part, const QColor& color) {
+        if (part.isEmpty()) return;
+        painter->setPen(color);
+        painter->drawText(x, y, part);
+        x += fm.horizontalAdvance(part);
+    };
+
+    // Control tags (<CR>, <LF>, <TAB>) and raw byte tags (<FF>) get their own colors
+    static const QRegularExpression tagPattern("<(?:(CR|LF|TAB)|[0-9A-F]{2})>");
+    qsizetype currentPos = 0;
+    auto tags = tagPattern.globalMatch(elidedText);
+    while (tags.hasNext()) {
+        const QRegularExpressionMatch tag = tags.next();
+        drawPart(elidedText.mid(currentPos, tag.capturedStart() - currentPos), normalColor);
+        drawPart(tag.captured(), tag.hasCaptured(1) ? tagColor : rawByteColor);
+        currentPos = tag.capturedEnd();
     }
+    drawPart(elidedText.mid(currentPos), normalColor);
     
     painter->restore();
 }

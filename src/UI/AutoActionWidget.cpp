@@ -19,6 +19,18 @@
 #include <QApplication>
 #include <QMouseEvent>
 
+namespace {
+// Frames further apart than this belong to separate messages and are never matched together.
+constexpr int kBurstGapMs = 300;
+// SerialPortController also splits at this size when no newline arrives.
+constexpr int kMaxFrameSize = 2048;
+
+bool continuesInNextFrame(const QByteArray& frame)
+{
+    return frame.endsWith('\n') || frame.size() >= kMaxFrameSize;
+}
+}
+
 AutoActionWidget::AutoActionWidget(QWidget *parent)
     : QWidget(parent)
 {
@@ -218,39 +230,79 @@ QByteArray AutoActionWidget::formatActionPayload(const AutoActionRule& rule)
     return data;
 }
 
-bool AutoActionWidget::matchesRule(const AutoActionRule& rule, const QByteArray& rxData)
+QByteArray AutoActionWidget::triggerBytes(const AutoActionRule& rule)
 {
-    if (!rule.enabled || rule.triggerText.isEmpty() || rxData.isEmpty()) {
-        return false;
-    }
+    return rule.triggerFormat == "HEX" ? parseHexString(rule.triggerText) : rule.triggerText.toUtf8();
+}
 
-    if (rule.triggerFormat == "HEX") {
-        QByteArray pattern = parseHexString(rule.triggerText);
-        if (pattern.isEmpty()) return false;
-        if (rule.triggerMatchMode == "Exact") {
-            return rxData == pattern;
-        }
-        return rxData.contains(pattern);
-    }
+bool AutoActionWidget::matchesRule(const AutoActionRule& rule, const QByteArray& rxData,
+                                   const QList<QByteArray>& previousFrames)
+{
+    if (!rule.enabled || rxData.isEmpty()) return false;
 
-    // ASCII matching
-    QString rxStr = QString::fromUtf8(rxData);
+    const QByteArray pattern = triggerBytes(rule);
+    if (pattern.isEmpty()) return false;
+
     if (rule.triggerMatchMode == "Exact") {
-        QString stripped = rxStr;
-        while (stripped.endsWith('\r') || stripped.endsWith('\n')) {
-            stripped.chop(1);
+        if (rxData == pattern) return true;
+
+        if (rule.triggerFormat != "HEX") {
+            QByteArray stripped = rxData;
+            while (stripped.endsWith('\r') || stripped.endsWith('\n')) {
+                stripped.chop(1);
+            }
+            return stripped == pattern;
         }
-        return (rxStr == rule.triggerText) || (stripped == rule.triggerText);
+
+        // The pattern may consist of several whole frames, e.g. AA 0A 01 arrives as AA 0A + 01
+        QByteArray joined = rxData;
+        for (qsizetype i = previousFrames.size() - 1; i >= 0 && joined.size() < pattern.size(); --i) {
+            if (!continuesInNextFrame(previousFrames.at(i))) return false;
+            joined.prepend(previousFrames.at(i));
+        }
+        return joined == pattern;
     }
-    return rxStr.contains(rule.triggerText);
+
+    if (rxData.contains(pattern)) return true;
+
+    // Look for a match that starts in an earlier frame and ends in this one
+    const qsizetype overlap = pattern.size() - 1;
+    QByteArray tail;
+    for (qsizetype i = previousFrames.size() - 1; i >= 0 && tail.size() < overlap; --i) {
+        if (!continuesInNextFrame(previousFrames.at(i))) break;
+        tail.prepend(previousFrames.at(i));
+    }
+    return !tail.isEmpty() && (tail.right(overlap) + rxData.left(overlap)).contains(pattern);
 }
 
 void AutoActionWidget::processIncomingData(const QByteArray& rxData, const QString& sourcePortLabel)
 {
     if (rxData.isEmpty() || m_rules.isEmpty()) return;
 
-    for (const AutoActionRule& rule : m_rules) {
-        if (!matchesRule(rule, rxData)) continue;
+    RecentFrames& recent = m_recentFrames[sourcePortLabel];
+    if (recent.lastReceived.isValid() && recent.lastReceived.hasExpired(kBurstGapMs)) {
+        recent.frames.clear();
+    }
+    recent.lastReceived.start();
+
+    // Work on copies: an action may open a message box, and more data can arrive while it is open
+    const QList<AutoActionRule> rules = m_rules;
+    const QList<QByteArray> previousFrames = recent.frames;
+
+    // Keep only as much as the longest pattern can reach back
+    qsizetype longestPattern = 0;
+    for (const AutoActionRule& rule : rules) {
+        if (rule.enabled) longestPattern = qMax(longestPattern, triggerBytes(rule).size());
+    }
+    recent.frames.append(rxData);
+    qsizetype total = 0;
+    for (const QByteArray& frame : std::as_const(recent.frames)) total += frame.size();
+    while (!recent.frames.isEmpty() && total - recent.frames.first().size() >= longestPattern) {
+        total -= recent.frames.takeFirst().size();
+    }
+
+    for (const AutoActionRule& rule : rules) {
+        if (!matchesRule(rule, rxData, previousFrames)) continue;
 
         if (rule.delayMs > 0) {
             AutoActionRule ruleCopy = rule;
@@ -266,6 +318,10 @@ void AutoActionWidget::processIncomingData(const QByteArray& rxData, const QStri
 
 void AutoActionWidget::executeRuleAction(const AutoActionRule& rule, const QString& sourcePortLabel)
 {
+    // Port B is hidden and disconnected in single mode. Late data or a delayed action from it
+    // must not end up on Port A.
+    if (!m_dualMode && sourcePortLabel == "B") return;
+
     QString targetPort = resolveTargetPort(sourcePortLabel);
 
     if (rule.actionType == "SendASCII" || rule.actionType == "SendHEX") {

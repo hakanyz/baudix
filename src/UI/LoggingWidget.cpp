@@ -6,6 +6,8 @@
 #include <QDateTime>
 #include <QStyle>
 #include <QLabel>
+#include <QDir>
+#include <QStandardPaths>
 
 LoggingWidget::LoggingWidget(QWidget *parent)
     : QWidget(parent), m_logFile(nullptr), m_logStream(nullptr)
@@ -40,7 +42,9 @@ void LoggingWidget::setupUI()
     
     m_logFilename = new QLineEdit();
     m_logFilename->setPlaceholderText("baudix_log_YYYYMMDD_HHMMSS");
-    m_logFilename->setToolTip("Leave empty to auto-generate 'baudix_log_YYYYMMDD_HHMMSS.txt', or type a custom filename");
+    m_logFilename->setToolTip("Leave empty to auto-generate 'baudix_log_YYYYMMDD_HHMMSS.txt', or type a custom filename.\n"
+                              "Files are saved in Documents/Baudix unless you choose another folder.");
+    connect(m_logFilename, &QLineEdit::textChanged, this, [this](){ m_ruleErrorShown = false; });
     m_logFilename->setMinimumWidth(80); // Ensure it doesn't get completely squished
     fileLayout->addWidget(m_logFilename);
 
@@ -94,6 +98,7 @@ void LoggingWidget::onBrowseClicked()
     if (suggested.isEmpty()) {
         suggested = QString("baudix_log_%1.txt").arg(QDateTime::currentDateTime().toString("yyyyMMdd_HHmmss"));
     }
+    suggested = QDir(defaultDirectory()).absoluteFilePath(suggested);
     QString filename = QFileDialog::getSaveFileName(this, "Save Log File", suggested, "Text Files (*.txt)");
     if (!filename.isEmpty()) {
         m_logFilename->setText(filename);
@@ -108,6 +113,7 @@ void LoggingWidget::onToggleLogging(bool checked)
             filename = QString("baudix_log_%1").arg(QDateTime::currentDateTime().toString("yyyyMMdd_HHmmss"));
         }
         if (!filename.endsWith(".txt", Qt::CaseInsensitive)) filename += ".txt";
+        filename = QDir(defaultDirectory()).absoluteFilePath(filename); // absolute paths stay as they are
         
         m_logFile = new QFile(filename);
         if (m_logFile->open(QIODevice::WriteOnly | QIODevice::Append | QIODevice::Text)) {
@@ -123,10 +129,16 @@ void LoggingWidget::onToggleLogging(bool checked)
             m_logFilename->setEnabled(false);
         } else {
             // Uncheck if file couldn't be opened
+            const QString reason = m_logFile->errorString();
+            delete m_logFile;
+            m_logFile = nullptr;
             m_btnLog->blockSignals(true);
             m_btnLog->setChecked(false);
             m_btnLog->blockSignals(false);
-            QMessageBox::warning(this, "Error", "Could not open log file for writing.");
+            if (m_startedByRule && m_ruleErrorShown) return;
+            m_ruleErrorShown = m_startedByRule;
+            QMessageBox::warning(this, "Error", QString("Could not open log file for writing:\n%1\n\n%2")
+                                                    .arg(QDir::toNativeSeparators(filename), reason));
         }
     } else {
         // Stop Logging
@@ -153,8 +165,17 @@ void LoggingWidget::onToggleLogging(bool checked)
 void LoggingWidget::startLogging()
 {
     if (m_btnLog && !m_btnLog->isChecked()) {
+        m_startedByRule = true;
         m_btnLog->setChecked(true);
+        m_startedByRule = false;
     }
+}
+
+QString LoggingWidget::defaultDirectory()
+{
+    const QString path = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation) + "/Baudix";
+    QDir().mkpath(path);
+    return path;
 }
 
 void LoggingWidget::stopLogging()

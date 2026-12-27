@@ -37,6 +37,8 @@ public:
     void setFontSize(int size);
 
     const QList<LogEntry>& entries() const { return m_entries; }
+    // Data column text in the current view mode, never shortened (for copy, export and tooltips).
+    QString fullText(int row) const;
 
 private:
     void reevaluateFilter();

@@ -20,6 +20,8 @@
 #include <QTextDocument>
 #include <QTextCursor>
 #include <QScrollBar>
+#include <QAbstractTextDocumentLayout>
+#include <QtMath>
 
 SendWidget::SendWidget(const QString& settingsKey, QWidget *parent)
     : QWidget(parent), m_settingsKey(settingsKey)
@@ -57,7 +59,9 @@ void SendWidget::setupUI()
     m_inputEdit->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     m_inputEdit->setTabChangesFocus(true);
     m_inputEdit->installEventFilter(this);
-    connect(m_inputEdit, &QPlainTextEdit::textChanged, this, &SendWidget::adjustInputHeight);
+    // Emitted when the number of visible lines changes, by typing or by wrapping
+    connect(m_inputEdit->document()->documentLayout(), &QAbstractTextDocumentLayout::documentSizeChanged,
+            this, &SendWidget::adjustInputHeight);
     sendLayout->addWidget(m_inputEdit, 1);
     adjustInputHeight();
 
@@ -242,9 +246,7 @@ void SendWidget::onSendClicked()
 {
     // If repeat is active, the send button acts as a cancel button
     if (m_periodicTimer->isActive()) {
-        m_periodicTimer->stop();
-        m_sendButton->setText("Send");
-        m_sendButton->setStyleSheet("");
+        stopPeriodicSend();
         return;
     }
 
@@ -275,11 +277,15 @@ void SendWidget::onSendClicked()
 
 void SendWidget::onPeriodicSendToggled(bool checked)
 {
-    if (!checked && m_periodicTimer->isActive()) {
-        m_periodicTimer->stop();
-        m_sendButton->setText("Send");
-        m_sendButton->setStyleSheet("");
-    }
+    if (!checked) stopPeriodicSend();
+}
+
+void SendWidget::stopPeriodicSend()
+{
+    if (!m_periodicTimer->isActive()) return;
+    m_periodicTimer->stop();
+    m_sendButton->setText("Send");
+    m_sendButton->setStyleSheet("");
 }
 
 void SendWidget::onPeriodicTimerTimeout()
@@ -315,19 +321,18 @@ void SendWidget::updatePlaceholder()
 
 void SendWidget::adjustInputHeight()
 {
+    // Without this the first measurement uses the default font and border instead of the ones
+    // from the stylesheet, and the box jumps to its real height on the first key press.
+    m_inputEdit->ensurePolished();
+
     const int maxVisibleLines = 6;
-    QFontMetrics fm(m_inputEdit->font());
-    int lineHeight = fm.lineSpacing();
-    int frame = m_inputEdit->frameWidth() * 2;
-    int padding = 10; // breathing room around the document's own top/bottom margins
-    int docHeight = static_cast<int>(m_inputEdit->document()->size().height());
+    // QPlainTextEdit reports its document height in lines (wrapped ones included), not in pixels
+    const int lines = qMax(1, qRound(m_inputEdit->document()->size().height()));
+    const int visibleLines = qMin(lines, maxVisibleLines);
+    const int margins = 2 * qCeil(m_inputEdit->document()->documentMargin()) + 2 * m_inputEdit->frameWidth();
 
-    int singleLineHeight = lineHeight + frame + padding;
-    int maxHeight = lineHeight * maxVisibleLines + frame + padding;
-    int target = qBound(singleLineHeight, docHeight + frame + padding, maxHeight);
-
-    m_inputEdit->setFixedHeight(target);
-    m_inputEdit->setVerticalScrollBarPolicy(target >= maxHeight ? Qt::ScrollBarAsNeeded : Qt::ScrollBarAlwaysOff);
+    m_inputEdit->setVerticalScrollBarPolicy(lines > maxVisibleLines ? Qt::ScrollBarAsNeeded : Qt::ScrollBarAlwaysOff);
+    m_inputEdit->setFixedHeight(visibleLines * QFontMetrics(m_inputEdit->font()).lineSpacing() + margins + 2);
 }
 
 void SendWidget::rebuildHistoryMenu()

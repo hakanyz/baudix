@@ -10,7 +10,6 @@
 Updater::Updater(QObject *parent) : QObject(parent)
 {
     networkManager = new QNetworkAccessManager(this);
-    connect(networkManager, &QNetworkAccessManager::finished, this, &Updater::onReplyFinished);
 }
 
 void Updater::checkForUpdates(bool silent)
@@ -24,11 +23,12 @@ void Updater::checkForUpdates(bool silent)
     request.setRawHeader("User-Agent", "Baudix-Updater");
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
     
-    networkManager->get(request);
+    QNetworkReply* reply = networkManager->get(request);
+    connect(reply, &QNetworkReply::finished, this, [this, reply](){ onCheckFinished(reply); });
     qDebug() << "Checking for updates at:" << apiUrl;
 }
 
-void Updater::onReplyFinished(QNetworkReply *reply)
+void Updater::onCheckFinished(QNetworkReply *reply)
 {
     if (reply->error() != QNetworkReply::NoError) {
         if (!m_isSilent) {
@@ -109,15 +109,7 @@ void Updater::onReplyFinished(QNetworkReply *reply)
 
 void Updater::downloadUpdate(const QString& downloadUrl)
 {
-    if (m_downloadReply) {
-        m_downloadReply->abort();
-        m_downloadReply->deleteLater();
-    }
-    
-    if (m_downloadFile) {
-        m_downloadFile->close();
-        delete m_downloadFile;
-    }
+    cancelDownload();
 
 #ifdef Q_OS_WIN
     m_downloadFilePath = QStandardPaths::writableLocation(QStandardPaths::TempLocation) + "/Baudix_Update.exe";
@@ -126,7 +118,9 @@ void Updater::downloadUpdate(const QString& downloadUrl)
 #endif
     m_downloadFile = new QFile(m_downloadFilePath);
     if (!m_downloadFile->open(QIODevice::WriteOnly)) {
-        emit errorOccurred("Could not open temp file for writing.");
+        delete m_downloadFile;
+        m_downloadFile = nullptr;
+        emit downloadFailed("Could not open temp file for writing.");
         return;
     }
 
@@ -149,6 +143,23 @@ void Updater::downloadUpdate(const QString& downloadUrl)
     connect(m_downloadReply, &QNetworkReply::finished, this, &Updater::onDownloadFinished);
 }
 
+void Updater::cancelDownload()
+{
+    if (m_downloadReply) {
+        // Disconnect first: abort() emits finished() immediately
+        m_downloadReply->disconnect(this);
+        m_downloadReply->abort();
+        m_downloadReply->deleteLater();
+        m_downloadReply = nullptr;
+    }
+
+    if (m_downloadFile) {
+        m_downloadFile->remove(); // also closes it
+        delete m_downloadFile;
+        m_downloadFile = nullptr;
+    }
+}
+
 void Updater::onDownloadProgress(qint64 bytesReceived, qint64 bytesTotal)
 {
     emit downloadProgress(bytesReceived, bytesTotal);
@@ -156,18 +167,34 @@ void Updater::onDownloadProgress(qint64 bytesReceived, qint64 bytesTotal)
 
 void Updater::onDownloadFinished()
 {
-    if (m_downloadFile) {
-        m_downloadFile->close();
-        delete m_downloadFile;
-        m_downloadFile = nullptr;
+    if (!m_downloadReply || !m_downloadFile) return;
+
+    // Clean up before emitting, so a slot may start a new download
+    QNetworkReply* reply = m_downloadReply;
+    m_downloadReply = nullptr;
+    reply->deleteLater();
+
+    QString error;
+    if (reply->error() != QNetworkReply::NoError) {
+        error = reply->errorString();
+    } else {
+        m_downloadFile->write(reply->readAll());
+        m_downloadFile->flush();
+        // e.g. disk full: never hand over an incomplete installer
+        if (m_downloadFile->error() != QFileDevice::NoError) error = m_downloadFile->errorString();
     }
 
-    if (m_downloadReply->error() == QNetworkReply::NoError) {
+    if (error.isEmpty()) {
+        m_downloadFile->close();
+    } else {
+        m_downloadFile->remove();
+    }
+    delete m_downloadFile;
+    m_downloadFile = nullptr;
+
+    if (error.isEmpty()) {
         emit downloadFinished(m_downloadFilePath);
     } else {
-        emit errorOccurred("Failed to download update: " + m_downloadReply->errorString());
+        emit downloadFailed(error);
     }
-
-    m_downloadReply->deleteLater();
-    m_downloadReply = nullptr;
 }

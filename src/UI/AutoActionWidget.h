@@ -9,6 +9,8 @@
 #include <QByteArray>
 #include <QString>
 #include <QList>
+#include <QHash>
+#include <QElapsedTimer>
 
 struct AutoActionRule
 {
@@ -42,7 +44,11 @@ public:
 
     static QByteArray parseHexString(const QString& hexText);
     static QByteArray formatActionPayload(const AutoActionRule& rule);
-    static bool matchesRule(const AutoActionRule& rule, const QByteArray& rxData);
+    static QByteArray triggerBytes(const AutoActionRule& rule);
+    // previousFrames: frames of the same burst received just before rxData, oldest first. Incoming
+    // data is split after every 0x0A, so a HEX pattern containing 0x0A may span several frames.
+    static bool matchesRule(const AutoActionRule& rule, const QByteArray& rxData,
+                            const QList<QByteArray>& previousFrames = {});
 
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
@@ -62,7 +68,13 @@ private slots:
     void updateToggleButtonState();
 
 private:
+    struct RecentFrames {
+        QList<QByteArray> frames;
+        QElapsedTimer lastReceived;
+    };
+
     QList<AutoActionRule> m_rules;
+    QHash<QString, RecentFrames> m_recentFrames; // per source port
     QListWidget* m_rulesList = nullptr;
     QPushButton* m_btnAdd = nullptr;
     QPushButton* m_btnRemove = nullptr;

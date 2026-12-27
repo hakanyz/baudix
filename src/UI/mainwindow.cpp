@@ -29,6 +29,7 @@
 #include <QScreen>
 #include <QWindowStateChangeEvent>
 #include <QCursor>
+#include <QDir>
 #ifdef Q_OS_WIN
 #include <windows.h>
 #endif
@@ -65,35 +66,48 @@ MainWindow::MainWindow(QWidget *parent)
         msgBox.exec();
         
         if (msgBox.clickedButton() == downloadBtn) {
+            closeDownloadDialog();
             m_downloadProgressDialog = new QProgressDialog("Downloading update...", "Cancel", 0, 100, this);
             m_downloadProgressDialog->setWindowTitle("Baudix Updater");
             m_downloadProgressDialog->setWindowModality(Qt::WindowModal);
+            m_downloadProgressDialog->setAutoClose(false);
+            m_downloadProgressDialog->setAutoReset(false);
+            connect(m_downloadProgressDialog, &QProgressDialog::canceled, this, [this](){
+                m_updater->cancelDownload();
+                closeDownloadDialog();
+            });
             m_downloadProgressDialog->show();
-
-            connect(m_updater, &Updater::downloadProgress, this, [this](qint64 bytesReceived, qint64 bytesTotal){
-                if (bytesTotal > 0) {
-                    m_downloadProgressDialog->setMaximum(bytesTotal);
-                    m_downloadProgressDialog->setValue(bytesReceived);
-                }
-            });
-
-            connect(m_updater, &Updater::downloadFinished, this, [this](const QString& filePath){
-                m_downloadProgressDialog->close();
-                m_downloadProgressDialog->deleteLater();
-                m_isUpdating = true; // Bypass exit dialog
-#ifdef Q_OS_WIN
-                QProcess::startDetached(filePath, {"/SILENT", "/RESTART"});
-#else
-                QDesktopServices::openUrl(QUrl::fromLocalFile(filePath));
-#endif
-                qApp->quit();
-            });
 
             m_updater->downloadUpdate(url);
         } else if (msgBox.clickedButton() == skipBtn) {
             settings.setValue("Updates/SkippedVersion", version);
         }
         // "Remind Me Later" does nothing, it will just ask again next time.
+    });
+    connect(m_updater, &Updater::downloadProgress, this, [this](qint64 bytesReceived, qint64 bytesTotal){
+        if (m_downloadProgressDialog && bytesTotal > 0) {
+            m_downloadProgressDialog->setMaximum(bytesTotal);
+            m_downloadProgressDialog->setValue(bytesReceived);
+        }
+    });
+    connect(m_updater, &Updater::downloadFinished, this, [this](const QString& filePath){
+        closeDownloadDialog();
+        saveSettings();
+#ifdef Q_OS_WIN
+        const bool started = QProcess::startDetached(filePath, {"/SILENT", "/RESTART"});
+#else
+        const bool started = QDesktopServices::openUrl(QUrl::fromLocalFile(filePath));
+#endif
+        if (!started) {
+            QMessageBox::warning(this, "Update Error", "The installer could not be started:\n" + QDir::toNativeSeparators(filePath));
+            return;
+        }
+        m_isUpdating = true; // Bypass exit dialog
+        qApp->quit();
+    });
+    connect(m_updater, &Updater::downloadFailed, this, [this](const QString& errorMsg){
+        closeDownloadDialog();
+        QMessageBox::warning(this, "Update Error", "Failed to download the update:\n" + errorMsg);
     });
     connect(m_updater, &Updater::noUpdateAvailable, this, [this](){
         QMessageBox::information(this, "Up to Date", "You are using the latest version of Baudix.");
@@ -184,13 +198,18 @@ MainWindow::MainWindow(QWidget *parent)
     m_dualModeBtn->setChecked(settings.value("System/DualMode", false).toBool());
 }
 
-void MainWindow::closeEvent(QCloseEvent *event)
+void MainWindow::closeDownloadDialog()
 {
-    if (m_isUpdating) {
-        event->accept();
-        return;
-    }
-    
+    if (!m_downloadProgressDialog) return;
+    // Disconnect first: closing a QProgressDialog emits canceled()
+    m_downloadProgressDialog->disconnect(this);
+    m_downloadProgressDialog->close();
+    m_downloadProgressDialog->deleteLater();
+    m_downloadProgressDialog = nullptr;
+}
+
+void MainWindow::saveSettings()
+{
     QSettings settings("hakanyz", "Baudix");
     if (m_macroWidget) {
         m_macroWidget->saveSettings(settings);
@@ -205,6 +224,18 @@ void MainWindow::closeEvent(QCloseEvent *event)
         m_sessionB->saveSettings(settings);
     }
     settings.setValue("System/DualMode", m_dualMode);
+}
+
+void MainWindow::closeEvent(QCloseEvent *event)
+{
+    saveSettings();
+
+    if (m_isUpdating) {
+        event->accept();
+        return;
+    }
+
+    QSettings settings("hakanyz", "Baudix");
     QString behavior = settings.value("System/CloseBehavior", "").toString();
 
     if (behavior == "Tray") {
@@ -346,7 +377,7 @@ void MainWindow::setupCentralWidget()
     m_dualModeBtn->setText("⧉ Dual Mode");
     m_dualModeBtn->setCheckable(true);
     m_dualModeBtn->setCursor(Qt::PointingHandCursor);
-    m_dualModeBtn->setToolTip("Connect to a second COM port side by side");
+    m_dualModeBtn->setToolTip("Connect to a second COM port side by side.\nTurning it off disconnects Port B.");
     m_dualModeBtn->setStyleSheet(
         "QToolButton { background-color: transparent; color: #abb2bf; border: 1px solid #181a1f; border-radius: 4px; padding: 3px 8px; font-size: 11px; }"
         "QToolButton:hover { background-color: #3b4048; }"
@@ -658,6 +689,13 @@ void MainWindow::onDualModeToggled(bool checked)
     m_dualMode = checked;
     m_laneBContainer->setVisible(checked);
 
+    if (!checked) {
+        // Don't leave a hidden port connected: it would keep the COM port busy and keep
+        // receiving, sending and triggering Auto Action rules out of sight.
+        m_sessionB->sendWidget()->stopPeriodicSend();
+        if (m_sessionB->isOpen()) m_sessionB->controller()->disconnectDevice();
+    }
+
     // Deferred: at startup (restoring a saved Dual Mode state) the window hasn't been laid out
     // yet, so widths read here would still be 0.
     QTimer::singleShot(0, this, [this, checked]() {
@@ -746,7 +784,7 @@ void MainWindow::onMacroSendRequested(const QString& text)
 
 void MainWindow::onExportTerminal()
 {
-    QString filename = QFileDialog::getSaveFileName(this, "Save Terminal Buffer", "terminal_export.txt", "Text Files (*.txt)");
+    QString filename = QFileDialog::getSaveFileName(this, "Save Terminal Buffer", LoggingWidget::defaultDirectory() + "/terminal_export.txt", "Text Files (*.txt)");
     if (!filename.isEmpty()) {
         if (!filename.endsWith(".txt", Qt::CaseInsensitive)) filename += ".txt";
         QFile file(filename);

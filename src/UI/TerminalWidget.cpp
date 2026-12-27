@@ -1,4 +1,5 @@
 #include "TerminalWidget.h"
+#include "../Core/ByteText.h"
 #include <QVBoxLayout>
 #include <QHBoxLayout>
 #include <QDateTime>
@@ -322,7 +323,7 @@ void TerminalWidget::showContextMenu(const QPoint &pos)
     QString clipboardText;
     for (const QModelIndex& index : selectedRows) {
         int row = index.row();
-        QString data = m_model->data(m_model->index(row, 3)).toString();
+        QString data = m_model->fullText(row);
         
         // Remove visual tags from copied text so it pastes cleanly
         data.replace("<CR>", "");
@@ -360,9 +361,8 @@ QString TerminalWidget::getTerminalText() const
         line += QString("[%1] ").arg(entry.direction);
         line += QString("Len:%1 ").arg(entry.length);
 
-        // Export data column as displayed in the model
-        QString dataCol = m_model->data(m_model->index(i, 3), Qt::DisplayRole).toString();
-        line += dataCol;
+        // Export the data column in the current view mode, without the on-screen length limit
+        line += m_model->fullText(i);
 
         result += line + "\n";
     }
@@ -399,32 +399,8 @@ QString TerminalWidget::appendData(const QString& prefix, const QByteArray& data
         timestampStr = QString("[%1]").arg(QDateTime::currentDateTime().toString("hh:mm:ss.zzz"));
     }
 
-    QString hexStr;
-    QString asciiStr;
-
-    // Parse Hex
-    for (char b : data) {
-        hexStr.append(QString::asprintf("%02X ", (unsigned char)b));
-    }
-    hexStr = hexStr.trimmed();
-
-    // Parse ASCII (Treat as UTF-8 for international characters like ı, ş, ğ, etc.)
-    QString tempStr = QString::fromUtf8(data);
-    for (int i = 0; i < tempStr.length(); ++i) {
-        QChar c = tempStr[i];
-        if (c == '\r') {
-            asciiStr.append("<CR>");
-        } else if (c == '\n') {
-            asciiStr.append("<LF>");
-        } else if (c == '\t') {
-            asciiStr.append("<TAB>");
-        } else if (c.unicode() < 32 || (c.unicode() >= 0x7F && c.unicode() <= 0x9F)) {
-            // Replace other unprintable control characters with dots
-            asciiStr.append('.');
-        } else {
-            asciiStr.append(c);
-        }
-    }
+    QString hexStr = QString::fromLatin1(data.toHex(' ')).toUpper();
+    QString asciiStr = ByteText::toDisplay(data);
 
     // Determine direction tag
     QString direction = "TX";
@@ -456,8 +432,8 @@ QString TerminalWidget::appendData(const QString& prefix, const QByteArray& data
         updateMatchCount();
     }
 
-    // Return the legacy string format for logging
-    return QString("%1 %2").arg(prefix).arg(QString::fromUtf8(data));
+    // Text for the log file; the caller adds the prefix
+    return ByteText::toLog(data);
 }
 
 void TerminalWidget::navigateToMatch(int fromRow, bool forward)

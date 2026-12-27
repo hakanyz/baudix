@@ -32,10 +32,7 @@ QVariant TerminalModel::data(const QModelIndex &index, int role) const
             case 1: return entry.direction;
             case 2: return (entry.direction == "I" || entry.direction == "E") ? QString("-") : QString::number(entry.length);
             case 3: {
-                QString full;
-                if (m_viewMode == "ASCII")     full = entry.asciiData;
-                else if (m_viewMode == "HEX")  full = entry.hexData;
-                else                           full = entry.hexData + " [" + entry.asciiData + "]";
+                const QString full = fullText(index.row());
                 // Truncate ridiculously long data to avoid freezing Qt's text measurement,
                 // but let QTableView handle the visual ellipsis (Qt::ElideRight).
                 constexpr int kMaxDisplay = 2048;
@@ -46,10 +43,7 @@ QVariant TerminalModel::data(const QModelIndex &index, int role) const
         }
     }
     else if (role == Qt::ToolTipRole && index.column() == 3) {
-        // Full string on hover (no truncation)
-        if (m_viewMode == "ASCII")    return entry.asciiData;
-        if (m_viewMode == "HEX")      return entry.hexData;
-        return entry.hexData + " [" + entry.asciiData + "]";
+        return fullText(index.row());
     }
     else if (role == Qt::ForegroundRole) {
         // Highlight matches or errors
@@ -78,6 +72,16 @@ QVariant TerminalModel::data(const QModelIndex &index, int role) const
     }
 
     return QVariant();
+}
+
+QString TerminalModel::fullText(int row) const
+{
+    if (row < 0 || row >= m_entries.count()) return QString();
+
+    const LogEntry& entry = m_entries.at(row);
+    if (m_viewMode == "ASCII") return entry.asciiData;
+    if (m_viewMode == "HEX")   return entry.hexData;
+    return entry.hexData + " [" + entry.asciiData + "]";
 }
 
 QVariant TerminalModel::headerData(int section, Qt::Orientation orientation, int role) const

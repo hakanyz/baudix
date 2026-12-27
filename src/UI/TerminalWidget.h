@@ -21,6 +21,7 @@ public:
     explicit TerminalWidget(QWidget *parent = nullptr);
     ~TerminalWidget() = default;
 
+    // Adds a row to the terminal and returns the data as text for the log file (without prefix).
     QString appendData(const QString& prefix, const QByteArray& data);
     
     void clearTerminal();

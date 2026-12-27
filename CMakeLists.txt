@@ -39,6 +39,8 @@ set(PROJECT_SOURCES
         src/UI/AutoActionWidget.h
         src/UI/PortSession.cpp
         src/UI/PortSession.h
+        src/Core/ByteText.cpp
+        src/Core/ByteText.h
         src/Core/Updater.cpp
         src/Core/Updater.h
         src/Communication/ISerialTransport.h
