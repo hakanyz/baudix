@@ -53,6 +53,7 @@ For example, trigger `PING` (ASCII, Contains) with action Send ASCII `PONG` + CR
 - Every enabled rule that matches is executed, not only the first one.
 - In Dual Port Mode, **Reply to** selects the target: the port that triggered the rule, Port A, Port B, or both.
 - When a rule starts logging without a delay, the data that triggered it is recorded too.
+- While a file is being sent, replies to that port are skipped so they can't end up inside the file.
 
 > **Note:** ASCII triggers are case-sensitive. Data separated by about 50 ms of silence counts as separate messages, so a pattern split by such a pause will not match. Avoid replies that contain their own trigger if the device echoes what it receives, as this creates an endless loop.
 

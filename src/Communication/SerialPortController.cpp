@@ -56,11 +56,7 @@ public slots:
 
     void disconnectDevice() {
         if (m_serialPort->isOpen()) {
-            if (m_sendFile) {
-                m_sendFile->close();
-                delete m_sendFile;
-                m_sendFile = nullptr;
-            }
+            abortFileTransfer("The port was disconnected before the whole file was sent.");
             flushRxBuffer();
             m_framingTimer->stop();
             m_serialPort->close();
@@ -83,7 +79,10 @@ public slots:
     }
 
     void sendFile(const QString& filePath) {
-        if (!m_serialPort->isOpen()) return;
+        if (!m_serialPort->isOpen()) {
+            emit fileTransferError("The port is not connected.");
+            return;
+        }
 
         if (m_sendFile) {
             if (m_sendFile->isOpen()) m_sendFile->close();
@@ -156,6 +155,7 @@ private slots:
             emit countersUpdated(m_txBytes, m_rxBytes, m_errCount);
 
             if (error == QSerialPort::ResourceError) {
+                abortFileTransfer(QString()); // the message below already explains it
                 disconnectDevice();
                 emit connectionStateChanged(false, "Device disconnected unexpectedly.");
             }
@@ -172,6 +172,14 @@ private slots:
     }
 
 private:
+    void abortFileTransfer(const QString& reason) {
+        if (!m_sendFile) return;
+        m_sendFile->close();
+        delete m_sendFile;
+        m_sendFile = nullptr;
+        emit fileTransferError(reason);
+    }
+
     void sendNextFileChunk() {
         if (!m_sendFile || !m_sendFile->isOpen()) return;
 

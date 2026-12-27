@@ -819,7 +819,7 @@ void MainWindow::onSendFileClicked()
 
     m_lastFileTotalBytes = fileInfo.size();
 
-    if (s->controller()->sendFile(filename)) {
+    if (s->sendFile(filename)) {
         QString infoPrefix = m_dualMode ? QString("[%1] INFO").arg(s->label()) : "INFO";
         QString formattedStr = s->terminalWidget()->appendData(
             "INFO",
@@ -895,9 +895,12 @@ void MainWindow::onFileTransferError(const QString& error)
         m_fileProgressDialog = nullptr;
     }
 
-    QMessageBox::critical(this, "Transfer Error", "File transfer failed: " + error);
-
     PortSession* s = qobject_cast<PortSession*>(sender());
     if (!s) s = activeSession();
     s->terminalWidget()->appendData("ERR:", QByteArray("File Transfer Failed."));
+
+    // Empty: the connection error is shown instead
+    if (!error.isEmpty()) {
+        QMessageBox::critical(this, "Transfer Error", "File transfer failed: " + error);
+    }
 }

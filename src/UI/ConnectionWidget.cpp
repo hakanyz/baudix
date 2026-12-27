@@ -148,7 +148,7 @@ void ConnectionWidget::setAvailablePorts(const QStringList& ports)
     QString current = m_portCombo->currentText();
     QStringList existingPorts;
     for (int i = 0; i < m_portCombo->count(); ++i) {
-        existingPorts << m_portCombo->itemData(i, Qt::UserRole).toString();
+        existingPorts << m_portCombo->itemText(i);
     }
 
     if (existingPorts != ports) {

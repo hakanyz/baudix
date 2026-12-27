@@ -35,6 +35,7 @@ signals:
     void countersUpdated(quint64 tx, quint64 rx, quint64 err);
     void fileTransferProgress(qint64 bytesSent, qint64 bytesTotal);
     void fileTransferFinished();
+    // error is empty if the reason is reported through connectionStateChanged() instead
     void fileTransferError(const QString& error);
 };
 

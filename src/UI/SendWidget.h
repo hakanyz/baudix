@@ -26,12 +26,15 @@ public:
     QByteArray formatData(const QString& text) const;
     void setInputText(const QString& text);
     void stopPeriodicSend();
+    // While a reason is set, the Send button only shows it and keeps the typed text.
+    void setBlockedReason(const QString& reason) { m_blockedReason = reason; }
 
     void loadSettings(QSettings& settings);
     void saveSettings(QSettings& settings);
 
 signals:
-    void sendDataRequested(const QByteArray& data);
+    // automatic: sent by Repeat, not by a click or key press
+    void sendDataRequested(const QByteArray& data, bool automatic);
 
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
@@ -55,6 +58,7 @@ private:
     QSpinBox* m_burstBox;
     QTimer* m_periodicTimer;
     QString m_periodicText;
+    QString m_blockedReason;
     QDialog* m_settingsPopup;
     QString m_settingsKey;
 
@@ -62,6 +66,7 @@ private:
     void adjustInputHeight();
     void rebuildHistoryMenu();
     void updatePlaceholder();
+    void showHint(const QString& text);
 };
 
 #endif // SENDWIDGET_H

@@ -22,6 +22,7 @@
 #include <QScrollBar>
 #include <QAbstractTextDocumentLayout>
 #include <QtMath>
+#include <QToolTip>
 
 SendWidget::SendWidget(const QString& settingsKey, QWidget *parent)
     : QWidget(parent), m_settingsKey(settingsKey)
@@ -253,10 +254,17 @@ void SendWidget::onSendClicked()
     QString text = m_inputEdit->toPlainText();
     if (text.isEmpty()) return;
 
-    QByteArray data = formatData(text);
-    if (!data.isEmpty()) {
-        emit sendDataRequested(data);
+    // Keep the text if it can't be sent
+    if (!m_blockedReason.isEmpty()) {
+        showHint(m_blockedReason);
+        return;
     }
+    QByteArray data = formatData(text);
+    if (data.isEmpty()) {
+        showHint("No valid HEX bytes to send.");
+        return;
+    }
+    emit sendDataRequested(data, false);
 
     if (m_periodicSendCb->isChecked()) {
         m_periodicText = text;
@@ -273,6 +281,11 @@ void SendWidget::onSendClicked()
             rebuildHistoryMenu();
         }
     }
+}
+
+void SendWidget::showHint(const QString& text)
+{
+    QToolTip::showText(m_inputEdit->mapToGlobal(QPoint(0, -40)), text, m_inputEdit, QRect(), 3000);
 }
 
 void SendWidget::onPeriodicSendToggled(bool checked)
@@ -295,7 +308,7 @@ void SendWidget::onPeriodicTimerTimeout()
         if (!m_periodicText.isEmpty()) {
             QByteArray data = formatData(m_periodicText);
             if (!data.isEmpty()) {
-                emit sendDataRequested(data);
+                emit sendDataRequested(data, true);
             }
         }
     }

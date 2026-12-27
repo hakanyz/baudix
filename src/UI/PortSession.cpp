@@ -25,8 +25,16 @@ PortSession::PortSession(const QString& label, QWidget* parent)
     connect(m_controller, &ISerialTransport::connectionStateChanged, this, &PortSession::onControllerStateChanged);
     connect(m_controller, &ISerialTransport::countersUpdated, this, &PortSession::countersUpdated);
     connect(m_controller, &ISerialTransport::fileTransferProgress, this, &PortSession::fileTransferProgress);
-    connect(m_controller, &ISerialTransport::fileTransferFinished, this, &PortSession::fileTransferFinished);
-    connect(m_controller, &ISerialTransport::fileTransferError, this, &PortSession::fileTransferError);
+    connect(m_controller, &ISerialTransport::fileTransferFinished, this, [this](){
+        endFileTransfer();
+        emit fileTransferFinished();
+    });
+    connect(m_controller, &ISerialTransport::fileTransferError, this, [this](const QString& error){
+        endFileTransfer();
+        emit fileTransferError(error);
+    });
+
+    updateSendBlock();
 }
 
 void PortSession::refreshPorts()
@@ -36,12 +44,50 @@ void PortSession::refreshPorts()
 
 void PortSession::performSend(const QString& text)
 {
-    onSendDataRequested(m_sendWidget->formatData(text));
+    write(m_sendWidget->formatData(text));
 }
 
 void PortSession::sendRawData(const QByteArray& data)
 {
+    write(data);
+}
+
+bool PortSession::sendFile(const QString& filePath)
+{
+    if (m_fileTransferActive || !m_controller->sendFile(filePath)) return false;
+    m_fileTransferActive = true;
+    m_skippedSendReported = false;
+    updateSendBlock();
+    return true;
+}
+
+void PortSession::endFileTransfer()
+{
+    m_fileTransferActive = false;
+    updateSendBlock();
+}
+
+void PortSession::updateSendBlock()
+{
+    if (!m_controller->isOpen()) {
+        m_sendWidget->setBlockedReason("Not connected. Connect to a port first.");
+    } else if (m_fileTransferActive) {
+        m_sendWidget->setBlockedReason("A file is being sent. Try again when it is finished.");
+    } else {
+        m_sendWidget->setBlockedReason(QString());
+    }
+}
+
+void PortSession::write(const QByteArray& data)
+{
     if (!m_controller->isOpen() || data.isEmpty()) return;
+    if (m_fileTransferActive) {
+        if (!m_skippedSendReported) {
+            m_skippedSendReported = true;
+            m_terminalWidget->appendData("INFO", "Auto Action, macros and Repeat are not sent during the file transfer.");
+        }
+        return;
+    }
     m_controller->writeData(data);
 }
 
@@ -94,11 +140,10 @@ void PortSession::onDisconnectRequested()
     }
 }
 
-void PortSession::onSendDataRequested(const QByteArray& data)
+void PortSession::onSendDataRequested(const QByteArray& data, bool automatic)
 {
-    emit activated();
-    if (!m_controller->isOpen() || data.isEmpty()) return;
-    m_controller->writeData(data);
+    if (!automatic) emit activated();
+    write(data);
 }
 
 void PortSession::onControllerDataReceived(const QByteArray& data)
@@ -120,7 +165,10 @@ void PortSession::onControllerStateChanged(bool isOpen, const QString& errorMsg)
     if (isOpen) {
         m_controller->resetCounters();
     } else {
+        // Otherwise Repeat would silently start again on whatever is connected next
+        m_sendWidget->stopPeriodicSend();
         refreshPorts();
     }
+    updateSendBlock();
     emit stateChanged(isOpen, errorMsg);
 }
