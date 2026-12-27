@@ -46,11 +46,25 @@ jobs:
         if: matrix.os == 'windows-latest'
         shell: bash
         run: |
+          # Put the Visual C++ runtime next to baudix.exe (the installer picks up *.dll), so
+          # Baudix also starts on PCs without the Visual C++ Redistributable.
+          copy_vc_runtime() {
+            local vs_root crt_dir dll
+            vs_root="$("/c/Program Files (x86)/Microsoft Visual Studio/Installer/vswhere.exe" -latest -products '*' -property installationPath | tr -d '\r')"
+            crt_dir="$(ls -d "$(cygpath -u "$vs_root")"/VC/Redist/MSVC/1*/x64/Microsoft.VC*.CRT | sort -V | tail -n 1)"
+            echo "Visual C++ runtime: $crt_dir"
+            for dll in msvcp140.dll msvcp140_1.dll msvcp140_2.dll vcruntime140.dll vcruntime140_1.dll; do
+              cp "$crt_dir/$dll" "$1/"
+            done
+          }
+
           if [ -f "build/Release/baudix.exe" ]; then
             windeployqt --release build/Release/baudix.exe
+            copy_vc_runtime build/Release
             "C:/Program Files (x86)/Inno Setup 6/ISCC.exe" baudix_setup.iss
           elif [ -f "build/baudix.exe" ]; then
             windeployqt --release build/baudix.exe
+            copy_vc_runtime build
             # Adjust installer.iss on the fly if path is different
             sed -i 's|build\\Release|build|g' baudix_setup.iss
             "C:/Program Files (x86)/Inno Setup 6/ISCC.exe" baudix_setup.iss

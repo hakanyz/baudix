@@ -1,12 +1,12 @@
 [Setup]
 AppId={{8B2F3D9A-B7F1-4F9E-9D12-BaudixApp123}
 AppName=Baudix
-AppVersion=1.4.1
+AppVersion=1.4.2
 AppPublisher=hakanyz
 AppPublisherURL=https://github.com/hakanyz/baudix
 DefaultDirName={autopf}\Baudix
 DisableProgramGroupPage=yes
-OutputBaseFilename=Baudix_Setup_v1.4.1
+OutputBaseFilename=Baudix_Setup_v1.4.2
 SetupIconFile=resources\baudix_icon.ico
 UninstallDisplayIcon={app}\baudix.exe
 Compression=lzma
@@ -19,7 +19,7 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 [Files]
 ; The main executable
 Source: "build\Release\baudix.exe"; DestDir: "{app}"; Flags: ignoreversion
-; The Qt DLLs
+; The Qt DLLs and the Visual C++ runtime (copied there by the release workflow)
 Source: "build\Release\*.dll"; DestDir: "{app}"; Flags: ignoreversion
 ; Qt plugin directories
 Source: "build\Release\generic\*"; DestDir: "{app}\generic"; Flags: ignoreversion recursesubdirs createallsubdirs
